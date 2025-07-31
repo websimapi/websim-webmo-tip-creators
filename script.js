@@ -1,54 +1,43 @@
 document.addEventListener('DOMContentLoaded', main);
 
+// --- State Management ---
+const state = {
+    currentUser: null,
+    allFollowedUsers: [],
+    filteredUsers: [],
+    currentPage: 1,
+    usersPerPage: 12,
+    tipCache: new Map(),
+};
+
 async function main() {
-    const currentUser = await window.websim.getCurrentUser();
     const loadingEl = document.getElementById('loading');
     
-    if (!currentUser) {
+    state.currentUser = await window.websim.getCurrentUser();
+    if (!state.currentUser) {
         loadingEl.innerHTML = '<h1>Please log in to use Webmo</h1>';
         return;
     }
 
+    setupEventListeners();
+
     try {
-        const usersGrid = document.getElementById('users-grid');
-        const followedUsers = await getFollowedUsers(currentUser.id);
+        loadingEl.textContent = 'Loading followed users...';
+        state.allFollowedUsers = await getAllFollowedUsers(state.currentUser.id);
         
-        if (followedUsers.length === 0) {
+        if (state.allFollowedUsers.length === 0) {
             loadingEl.textContent = "You aren't following anyone yet. Find some creators to follow!";
             return;
         }
 
-        loadingEl.style.display = 'none';
+        // Initially, all users are shown
+        state.filteredUsers = state.allFollowedUsers;
 
-        // Render placeholder cards immediately
-        followedUsers.forEach(user => {
-            const userCard = renderUser(user);
-            usersGrid.appendChild(userCard);
-        });
+        // Fetch all tips in the background
+        fetchAllTips(state.allFollowedUsers);
 
-        // Asynchronously fetch tips for each user and update their card
-        const tipPromises = followedUsers.map(async (user) => {
-            const totalTips = await getTotalTipsForUser(user);
-            const card = document.getElementById(`user-card-${user.id}`);
-            if (card) {
-                updateCardWithTips(card, totalTips);
-            }
-        });
-
-        // Wait for all calculations to finish
-        await Promise.all(tipPromises);
-
-        // Now sort the cards in the DOM based on the fetched tips
-        const cards = Array.from(usersGrid.children);
-        cards.sort((a, b) => {
-            const tipsA = parseInt(a.dataset.totalTips, 10) || 0;
-            const tipsB = parseInt(b.dataset.totalTips, 10) || 0;
-            return tipsB - tipsA;
-        });
-        
-        // Re-append cards in the new sorted order
-        cards.forEach(card => usersGrid.appendChild(card));
-        
+        // Render the first page
+        displayPage(1);
         setupModal();
 
     } catch (error) {
@@ -57,33 +46,160 @@ async function main() {
     }
 }
 
-async function getFollowedUsers(userId) {
-    // Note: This fetches up to 100 followed users. For more, pagination would be needed.
-    const response = await fetch(`/api/v1/users/${userId}/following?first=100`);
-    if (!response.ok) throw new Error("Failed to fetch followed users");
-    const data = await response.json();
-    return data.following.data.map(f => f.follow.user);
+function setupEventListeners() {
+    const searchButton = document.getElementById('search-button');
+    const searchInput = document.getElementById('search-input');
+
+    searchButton.addEventListener('click', handleSearch);
+    searchInput.addEventListener('keyup', (event) => {
+        if (event.key === 'Enter') {
+            handleSearch();
+        }
+    });
+}
+
+function handleSearch() {
+    const searchInput = document.getElementById('search-input');
+    const query = searchInput.value.toLowerCase().trim();
+
+    if (query) {
+        state.filteredUsers = state.allFollowedUsers.filter(user => 
+            user.username.toLowerCase().includes(query)
+        );
+    } else {
+        // If search is cleared, show all followed users again
+        state.filteredUsers = state.allFollowedUsers;
+    }
+    
+    displayPage(1); // Reset to the first page of results
+}
+
+function displayPage(page) {
+    state.currentPage = page;
+    const usersGrid = document.getElementById('users-grid');
+    const loadingEl = document.getElementById('loading');
+    
+    usersGrid.innerHTML = ''; // Clear previous users
+    loadingEl.style.display = 'none';
+
+    if (state.filteredUsers.length === 0) {
+        usersGrid.innerHTML = '<p>No users found matching your criteria.</p>';
+        updatePagination(0);
+        return;
+    }
+
+    const startIndex = (page - 1) * state.usersPerPage;
+    const endIndex = startIndex + state.usersPerPage;
+    const usersToShow = state.filteredUsers.slice(startIndex, endIndex);
+
+    usersToShow.forEach(user => {
+        const userCard = renderUser(user);
+        usersGrid.appendChild(userCard);
+        
+        // Update with cached tips if available
+        if (state.tipCache.has(user.id)) {
+            const totalTips = state.tipCache.get(user.id);
+            updateCardWithTips(userCard, totalTips);
+        }
+    });
+
+    updatePagination(state.filteredUsers.length);
+}
+
+function updatePagination(totalUsers) {
+    const paginationEl = document.getElementById('pagination');
+    if (totalUsers <= state.usersPerPage) {
+        paginationEl.classList.add('hidden');
+        return;
+    }
+    
+    paginationEl.classList.remove('hidden');
+    paginationEl.innerHTML = '';
+
+    const totalPages = Math.ceil(totalUsers / state.usersPerPage);
+
+    const prevButton = document.createElement('button');
+    prevButton.textContent = 'Previous';
+    prevButton.className = 'page-btn';
+    prevButton.disabled = state.currentPage === 1;
+    prevButton.addEventListener('click', () => displayPage(state.currentPage - 1));
+    paginationEl.appendChild(prevButton);
+
+    const pageInfo = document.createElement('span');
+    pageInfo.id = 'page-info';
+    pageInfo.textContent = `Page ${state.currentPage} of ${totalPages}`;
+    paginationEl.appendChild(pageInfo);
+
+    const nextButton = document.createElement('button');
+    nextButton.textContent = 'Next';
+    nextButton.className = 'page-btn';
+    nextButton.disabled = state.currentPage === totalPages;
+    nextButton.addEventListener('click', () => displayPage(state.currentPage + 1));
+    paginationEl.appendChild(nextButton);
+}
+
+async function getAllFollowedUsers(userId) {
+    let allUsers = [];
+    let hasNextPage = true;
+    let cursor = null;
+
+    while (hasNextPage) {
+        const afterQuery = cursor ? `&after=${cursor}` : '';
+        const response = await fetch(`/api/v1/users/${userId}/following?first=100${afterQuery}`);
+        if (!response.ok) throw new Error("Failed to fetch followed users");
+        
+        const data = await response.json();
+        const users = data.following.data.map(f => f.follow.user);
+        allUsers.push(...users);
+
+        hasNextPage = data.following.meta.has_next_page;
+        cursor = data.following.meta.end_cursor;
+    }
+    return allUsers;
+}
+
+async function fetchAllTips(users) {
+    const tipPromises = users.map(async (user) => {
+        if (!state.tipCache.has(user.id)) {
+            const totalTips = await getTotalTipsForUser(user);
+            state.tipCache.set(user.id, totalTips);
+            
+            // If the card is currently on the screen, update it
+            const card = document.getElementById(`user-card-${user.id}`);
+            if (card) {
+                updateCardWithTips(card, totalTips);
+            }
+        }
+    });
+
+    await Promise.allSettled(tipPromises);
+    
+    // Sort all users by tips once fetched
+    state.allFollowedUsers.sort((a, b) => {
+        const tipsA = state.tipCache.get(a.id) || 0;
+        const tipsB = state.tipCache.get(b.id) || 0;
+        return tipsB - tipsA;
+    });
+
+    // Re-apply filter and re-render current page to reflect sorting
+    handleSearch();
+    displayPage(state.currentPage);
 }
 
 async function getTotalTipsForUser(user) {
     try {
-        // Fetch user's projects
         const projectsResponse = await fetch(`/api/v1/users/${user.id}/projects?first=100&posted=true`);
         if (!projectsResponse.ok) return 0;
         const projectsData = await projectsResponse.json();
         const projects = projectsData.projects.data;
 
-        if (projects.length === 0) {
-            return 0;
-        }
+        if (projects.length === 0) return 0;
 
-        // Fetch stats for all projects in parallel
         const statsPromises = projects.map(p => 
             fetch(`/api/v1/projects/${p.project.id}/stats`).then(res => res.ok ? res.json() : null)
         );
         const statsResults = await Promise.all(statsPromises);
 
-        // Sum up the total tips
         const totalTips = statsResults.reduce((sum, stats) => {
             return sum + (stats?.total_tip_amount || 0);
         }, 0);
@@ -91,7 +207,7 @@ async function getTotalTipsForUser(user) {
         return totalTips;
     } catch (error) {
         console.error(`Failed to get tips for ${user.username}:`, error);
-        return 0; // Return 0 if there's an error for a specific user
+        return 0;
     }
 }
 
@@ -99,7 +215,7 @@ function renderUser(user) {
     const card = document.createElement('div');
     card.className = 'user-card';
     card.dataset.username = user.username;
-    card.id = `user-card-${user.id}`; // Unique ID for updating later
+    card.id = `user-card-${user.id}`;
 
     const avatarUrl = user.avatar_url || `https://images.websim.com/avatar/${user.username}`;
     
@@ -115,12 +231,13 @@ function renderUser(user) {
 }
 
 function updateCardWithTips(card, totalTips) {
-    card.dataset.totalTips = totalTips; // Store for sorting
     const tipsElement = card.querySelector('.total-tips');
-    tipsElement.innerHTML = `
-        ${totalTips.toLocaleString()}
-        <span>Total Tips Received</span>
-    `;
+    if (tipsElement) {
+        tipsElement.innerHTML = `
+            ${totalTips.toLocaleString()}
+            <span>Total Tips Received</span>
+        `;
+    }
 }
 
 function setupModal() {
