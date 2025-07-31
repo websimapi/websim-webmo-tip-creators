@@ -1,0 +1,146 @@
+body {
+    font-family: 'Roboto', sans-serif;
+    background-color: #f0f2f5;
+    color: #1c1e21;
+    margin: 0;
+    padding: 20px;
+    text-align: center;
+}
+
+header {
+    margin-bottom: 40px;
+}
+
+h1 {
+    font-size: 2.5em;
+    font-weight: 700;
+    color: #007bff;
+}
+
+p {
+    color: #606770;
+    font-size: 1.1em;
+}
+
+#loading {
+    font-size: 1.2em;
+    color: #606770;
+}
+
+#users-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    gap: 20px;
+    max-width: 1200px;
+    margin: 0 auto;
+}
+
+.user-card {
+    background-color: #fff;
+    border-radius: 8px;
+    padding: 20px;
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+    transition: transform 0.2s, box-shadow 0.2s;
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+}
+
+.user-card:hover {
+    transform: translateY(-5px);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+}
+
+.user-card img {
+    width: 80px;
+    height: 80px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 3px solid #007bff;
+}
+
+.user-card .username {
+    font-weight: 500;
+    font-size: 1.1em;
+    color: #1c1e21;
+}
+
+.user-card .total-tips {
+    font-weight: 700;
+    font-size: 1.2em;
+    color: #28a745;
+}
+
+.user-card .total-tips span {
+    font-weight: 400;
+    font-size: 0.8em;
+    color: #606770;
+    display: block;
+}
+
+/* Iframe Modal Styles */
+#iframe-modal {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background-color: rgba(0, 0, 0, 0.6);
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    z-index: 1000;
+}
+
+#iframe-modal.hidden {
+    display: none;
+}
+
+.modal-content {
+    background-color: #fff;
+    border-radius: 12px;
+    width: 90%;
+    height: 90%;
+    max-width: 1000px;
+    box-shadow: 0 5px 15px rgba(0,0,0,0.3);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+#close-modal {
+    position: absolute;
+    top: 15px;
+    right: 25px;
+    background: none;
+    border: none;
+    font-size: 2.5em;
+    color: #333;
+    cursor: pointer;
+    padding: 0;
+    line-height: 1;
+    z-index: 1002;
+}
+
+.notification {
+    background-color: #fff3cd;
+    color: #856404;
+    padding: 10px 15px;
+    text-align: center;
+    border-bottom: 1px solid #ffeeba;
+    font-size: 0.9em;
+}
+
+.notification p {
+    margin: 0;
+    color: #856404;
+}
+
+#user-profile-iframe {
+    width: 100%;
+    height: 100%;
+    border: none;
+}
+
