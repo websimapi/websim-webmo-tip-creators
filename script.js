@@ -7,12 +7,39 @@ const state = {
     filteredUsers: [],
     currentPage: 1,
     usersPerPage: 12,
-    tipCache: new Map(),
+    cache: { users: {} }, // Cache for tip data, loaded from localStorage
 };
 
+// --- Cache Functions ---
+function loadCache() {
+    try {
+        const cachedData = localStorage.getItem('webmo_tip_cache');
+        if (cachedData) {
+            state.cache = JSON.parse(cachedData);
+            if (!state.cache.users) { // Basic validation
+                state.cache.users = {};
+            }
+        }
+    } catch (error) {
+        console.error("Could not load cache:", error);
+        state.cache = { users: {} };
+    }
+}
+
+function saveCache() {
+    try {
+        localStorage.setItem('webmo_tip_cache', JSON.stringify(state.cache));
+    } catch (error) {
+        console.error("Could not save cache:", error);
+    }
+}
+
+// --- Main Application Flow ---
 async function main() {
     const loadingEl = document.getElementById('loading');
     
+    loadCache();
+
     state.currentUser = await window.websim.getCurrentUser();
     if (!state.currentUser) {
         loadingEl.innerHTML = '<h1>Please log in to use Webmo</h1>';
@@ -29,13 +56,15 @@ async function main() {
             loadingEl.textContent = "You aren't following anyone yet. Find some creators to follow!";
             return;
         }
-
-        // Initially, all users are shown
+        
+        sortUsersByCachedTips();
         state.filteredUsers = state.allFollowedUsers;
 
-        // Render the first page
         displayPage(1);
         setupModal();
+
+        // Start background sync to get fresh data
+        syncAllUserTips(state.allFollowedUsers);
 
     } catch (error) {
         console.error("Failed to initialize Webmo:", error);
@@ -50,13 +79,6 @@ function setupEventListeners() {
     searchButton.addEventListener('click', handleSearch);
     searchInput.addEventListener('keyup', (event) => {
         if (event.key === 'Enter') {
-            handleSearch();
-        }
-    });
-
-    // When clearing search, restore all users
-    searchInput.addEventListener('input', () => {
-        if (searchInput.value.trim() === '') {
             handleSearch();
         }
     });
@@ -77,6 +99,16 @@ function handleSearch() {
     
     displayPage(1); // Reset to the first page of results
 }
+
+function sortUsersByCachedTips() {
+    state.allFollowedUsers.sort((a, b) => {
+        const tipsA = state.cache.users[a.id]?.totalTips || 0;
+        const tipsB = state.cache.users[b.id]?.totalTips || 0;
+        return tipsB - tipsA;
+    });
+}
+
+// --- UI Rendering ---
 
 function displayPage(page) {
     state.currentPage = page;
@@ -99,10 +131,41 @@ function displayPage(page) {
     usersToShow.forEach(user => {
         const userCard = renderUser(user);
         usersGrid.appendChild(userCard);
-        fetchAndDisplayUserTips(user, userCard);
     });
 
     updatePagination(state.filteredUsers.length);
+}
+
+function renderUser(user) {
+    const card = document.createElement('div');
+    card.className = 'user-card';
+    card.dataset.username = user.username;
+    card.id = `user-card-${user.id}`;
+
+    const avatarUrl = user.avatar_url || `https://images.websim.com/avatar/${user.username}`;
+    const cachedUser = state.cache.users[user.id];
+
+    let tipsHTML;
+    if (cachedUser && typeof cachedUser.totalTips === 'number') {
+        tipsHTML = `
+            ${cachedUser.totalTips.toLocaleString()}
+            <span>Total Tips Received</span>
+        `;
+    } else {
+        tipsHTML = `
+            <div class="spinner"></div>
+            <span>Calculating...</span>
+        `;
+    }
+    
+    card.innerHTML = `
+        <img src="${avatarUrl}" alt="${user.username}'s avatar">
+        <div class="username">@${user.username}</div>
+        <div class="total-tips">
+            ${tipsHTML}
+        </div>
+    `;
+    return card;
 }
 
 function updatePagination(totalUsers) {
@@ -137,6 +200,18 @@ function updatePagination(totalUsers) {
     paginationEl.appendChild(nextButton);
 }
 
+function updateCardWithTips(card, totalTips) {
+    const tipsElement = card.querySelector('.total-tips');
+    if (tipsElement) {
+        tipsElement.innerHTML = `
+            ${totalTips.toLocaleString()}
+            <span>Total Tips Received</span>
+        `;
+    }
+}
+
+// --- Data Fetching and Syncing ---
+
 async function getAllFollowedUsers(userId) {
     let allUsers = [];
     let hasNextPage = true;
@@ -157,80 +232,79 @@ async function getAllFollowedUsers(userId) {
     return allUsers;
 }
 
-async function fetchAndDisplayUserTips(user, card) {
-    if (state.tipCache.has(user.id)) {
-        const totalTips = state.tipCache.get(user.id);
-        updateCardWithTips(card, totalTips);
-        return;
-    }
+async function syncAllUserTips(users) {
+    const syncPromises = users.map(user => updateTipsForUser(user));
+    await Promise.allSettled(syncPromises);
 
-    try {
-        const totalTips = await getTotalTipsForUser(user);
-        state.tipCache.set(user.id, totalTips);
-        updateCardWithTips(card, totalTips);
-    } catch (error) {
-        console.error(`Failed to fetch tips for ${user.username}`, error);
-        const tipsElement = card.querySelector('.total-tips');
-        if (tipsElement) {
-            tipsElement.innerHTML = `<span>Error</span>`;
-        }
-    }
-}
-
-async function getTotalTipsForUser(user) {
-    try {
-        const projectsResponse = await fetch(`/api/v1/users/${user.id}/projects?first=100&posted=true`);
-        if (!projectsResponse.ok) return 0;
-        const projectsData = await projectsResponse.json();
-        const projects = projectsData.projects.data;
-
-        if (projects.length === 0) return 0;
-
-        const statsPromises = projects.map(p => 
-            fetch(`/api/v1/projects/${p.project.id}/stats`).then(res => res.ok ? res.json() : null)
-        );
-        const statsResults = await Promise.all(statsPromises);
-
-        const totalTips = statsResults.reduce((sum, stats) => {
-            return sum + (stats?.total_tip_amount || 0);
-        }, 0);
-
-        return totalTips;
-    } catch (error) {
-        console.error(`Failed to get tips for ${user.username}:`, error);
-        return 0;
-    }
-}
-
-function renderUser(user) {
-    const card = document.createElement('div');
-    card.className = 'user-card';
-    card.dataset.username = user.username;
-    card.id = `user-card-${user.id}`;
-
-    const avatarUrl = user.avatar_url || `https://images.websim.com/avatar/${user.username}`;
+    console.log("Background tip sync complete. Refreshing view.");
+    sortUsersByCachedTips();
     
-    card.innerHTML = `
-        <img src="${avatarUrl}" alt="${user.username}'s avatar">
-        <div class="username">@${user.username}</div>
-        <div class="total-tips">
-            <div class="spinner"></div>
-            <span>Calculating...</span>
-        </div>
-    `;
-    return card;
+    // Re-apply search filter and re-render the page to reflect updates
+    handleSearch();
 }
 
-function updateCardWithTips(card, totalTips) {
-    const tipsElement = card.querySelector('.total-tips');
-    if (tipsElement) {
-        tipsElement.innerHTML = `
-            ${totalTips.toLocaleString()}
-            <span>Total Tips Received</span>
-        `;
+async function updateTipsForUser(user) {
+    try {
+        // Ensure user entry exists in cache, or initialize it
+        const userCache = state.cache.users[user.id] || { totalTips: 0, projects: {} };
+        state.cache.users[user.id] = userCache;
+
+        const projectsResponse = await fetch(`/api/v1/users/${user.id}/projects?first=100&posted=true`);
+        if (!projectsResponse.ok) {
+            console.error(`Failed to fetch projects for ${user.username}`);
+            return;
+        }
+        
+        const projectsData = await projectsResponse.json();
+        // Note: This doesn't handle users with > 100 projects for simplicity.
+        const liveProjects = projectsData.projects.data;
+        let wasUpdated = false;
+
+        const statsPromises = liveProjects.map(async (p) => {
+            const liveProject = p.project;
+            const cachedProject = userCache.projects[liveProject.id];
+
+            // Fetch stats only if project is new or has been updated since last cache
+            if (!cachedProject || new Date(cachedProject.updated_at) < new Date(liveProject.updated_at)) {
+                wasUpdated = true;
+                const statsRes = await fetch(`/api/v1/projects/${liveProject.id}/stats`);
+                if (statsRes.ok) {
+                    const stats = await statsRes.json();
+                    userCache.projects[liveProject.id] = {
+                        tips: stats.total_tip_amount || 0,
+                        updated_at: liveProject.updated_at,
+                    };
+                } else {
+                    console.error(`Failed to fetch stats for project ${liveProject.id}`);
+                }
+            }
+        });
+        
+        await Promise.allSettled(statsPromises);
+
+        if (wasUpdated) {
+            // Recalculate total tips for the user from our (now updated) cached project data
+            const newTotalTips = Object.values(userCache.projects).reduce((sum, project) => {
+                return sum + (project.tips || 0);
+            }, 0);
+
+            if (userCache.totalTips !== newTotalTips) {
+                 userCache.totalTips = newTotalTips;
+
+                // Update the UI card if it is currently rendered on the page
+                const card = document.getElementById(`user-card-${user.id}`);
+                if (card) {
+                    updateCardWithTips(card, newTotalTips);
+                }
+            }
+            saveCache(); // Save cache if any project was updated
+        }
+    } catch (error) {
+        console.error(`Failed to update tips for ${user.username}:`, error);
     }
 }
 
+// --- Modal ---
 function setupModal() {
     const modal = document.getElementById('iframe-modal');
     const iframe = document.getElementById('user-profile-iframe');
