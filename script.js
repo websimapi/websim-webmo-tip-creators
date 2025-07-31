@@ -33,9 +33,6 @@ async function main() {
         // Initially, all users are shown
         state.filteredUsers = state.allFollowedUsers;
 
-        // Fetch all tips in the background
-        fetchAllTips(state.allFollowedUsers);
-
         // Render the first page
         displayPage(1);
         setupModal();
@@ -53,6 +50,13 @@ function setupEventListeners() {
     searchButton.addEventListener('click', handleSearch);
     searchInput.addEventListener('keyup', (event) => {
         if (event.key === 'Enter') {
+            handleSearch();
+        }
+    });
+
+    // When clearing search, restore all users
+    searchInput.addEventListener('input', () => {
+        if (searchInput.value.trim() === '') {
             handleSearch();
         }
     });
@@ -95,12 +99,7 @@ function displayPage(page) {
     usersToShow.forEach(user => {
         const userCard = renderUser(user);
         usersGrid.appendChild(userCard);
-        
-        // Update with cached tips if available
-        if (state.tipCache.has(user.id)) {
-            const totalTips = state.tipCache.get(user.id);
-            updateCardWithTips(userCard, totalTips);
-        }
+        fetchAndDisplayUserTips(user, userCard);
     });
 
     updatePagination(state.filteredUsers.length);
@@ -158,32 +157,24 @@ async function getAllFollowedUsers(userId) {
     return allUsers;
 }
 
-async function fetchAllTips(users) {
-    const tipPromises = users.map(async (user) => {
-        if (!state.tipCache.has(user.id)) {
-            const totalTips = await getTotalTipsForUser(user);
-            state.tipCache.set(user.id, totalTips);
-            
-            // If the card is currently on the screen, update it
-            const card = document.getElementById(`user-card-${user.id}`);
-            if (card) {
-                updateCardWithTips(card, totalTips);
-            }
+async function fetchAndDisplayUserTips(user, card) {
+    if (state.tipCache.has(user.id)) {
+        const totalTips = state.tipCache.get(user.id);
+        updateCardWithTips(card, totalTips);
+        return;
+    }
+
+    try {
+        const totalTips = await getTotalTipsForUser(user);
+        state.tipCache.set(user.id, totalTips);
+        updateCardWithTips(card, totalTips);
+    } catch (error) {
+        console.error(`Failed to fetch tips for ${user.username}`, error);
+        const tipsElement = card.querySelector('.total-tips');
+        if (tipsElement) {
+            tipsElement.innerHTML = `<span>Error</span>`;
         }
-    });
-
-    await Promise.allSettled(tipPromises);
-    
-    // Sort all users by tips once fetched
-    state.allFollowedUsers.sort((a, b) => {
-        const tipsA = state.tipCache.get(a.id) || 0;
-        const tipsB = state.tipCache.get(b.id) || 0;
-        return tipsB - tipsA;
-    });
-
-    // Re-apply filter and re-render current page to reflect sorting
-    handleSearch();
-    displayPage(state.currentPage);
+    }
 }
 
 async function getTotalTipsForUser(user) {
