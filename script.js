@@ -18,24 +18,36 @@ async function main() {
             return;
         }
 
-        loadingEl.textContent = 'Calculating total tips...';
-
-        const userPromises = followedUsers.map(async (user) => {
-            const totalTips = await getTotalTipsForUser(user);
-            return { user, totalTips };
-        });
-
-        const usersWithTips = await Promise.all(userPromises);
-        
-        // Sort by most tips received
-        usersWithTips.sort((a, b) => b.totalTips - a.totalTips);
-
         loadingEl.style.display = 'none';
 
-        usersWithTips.forEach(({ user, totalTips }) => {
-            const userCard = renderUser(user, totalTips);
+        // Render placeholder cards immediately
+        followedUsers.forEach(user => {
+            const userCard = renderUser(user);
             usersGrid.appendChild(userCard);
         });
+
+        // Asynchronously fetch tips for each user and update their card
+        const tipPromises = followedUsers.map(async (user) => {
+            const totalTips = await getTotalTipsForUser(user);
+            const card = document.getElementById(`user-card-${user.id}`);
+            if (card) {
+                updateCardWithTips(card, totalTips);
+            }
+        });
+
+        // Wait for all calculations to finish
+        await Promise.all(tipPromises);
+
+        // Now sort the cards in the DOM based on the fetched tips
+        const cards = Array.from(usersGrid.children);
+        cards.sort((a, b) => {
+            const tipsA = parseInt(a.dataset.totalTips, 10) || 0;
+            const tipsB = parseInt(b.dataset.totalTips, 10) || 0;
+            return tipsB - tipsA;
+        });
+        
+        // Re-append cards in the new sorted order
+        cards.forEach(card => usersGrid.appendChild(card));
         
         setupModal();
 
@@ -83,10 +95,11 @@ async function getTotalTipsForUser(user) {
     }
 }
 
-function renderUser(user, totalTips) {
+function renderUser(user) {
     const card = document.createElement('div');
     card.className = 'user-card';
     card.dataset.username = user.username;
+    card.id = `user-card-${user.id}`; // Unique ID for updating later
 
     const avatarUrl = user.avatar_url || `https://images.websim.com/avatar/${user.username}`;
     
@@ -94,11 +107,20 @@ function renderUser(user, totalTips) {
         <img src="${avatarUrl}" alt="${user.username}'s avatar">
         <div class="username">@${user.username}</div>
         <div class="total-tips">
-            ${totalTips.toLocaleString()}
-            <span>Total Tips Received</span>
+            <div class="spinner"></div>
+            <span>Calculating...</span>
         </div>
     `;
     return card;
+}
+
+function updateCardWithTips(card, totalTips) {
+    card.dataset.totalTips = totalTips; // Store for sorting
+    const tipsElement = card.querySelector('.total-tips');
+    tipsElement.innerHTML = `
+        ${totalTips.toLocaleString()}
+        <span>Total Tips Received</span>
+    `;
 }
 
 function setupModal() {
@@ -128,4 +150,3 @@ function setupModal() {
         }
     });
 }
-

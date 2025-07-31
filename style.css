@@ -80,6 +80,21 @@ p {
     display: block;
 }
 
+/* Spinner for calculating tips */
+.spinner {
+    border: 3px solid rgba(0,0,0,0.1);
+    border-top-color: #007bff;
+    border-radius: 50%;
+    width: 20px;
+    height: 20px;
+    animation: spin 1s ease-in-out infinite;
+    margin-bottom: 5px;
+}
+
+@keyframes spin {
+    to { transform: rotate(360deg); }
+}
+
 /* Iframe Modal Styles */
 #iframe-modal {
     position: fixed;
@@ -143,4 +158,3 @@ p {
     height: 100%;
     border: none;
 }
-
