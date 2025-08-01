@@ -233,13 +233,16 @@ async function getAllFollowedUsers(userId) {
 }
 
 async function syncAllUserTips(users) {
-    const syncPromises = users.map(user => updateTipsForUser(user));
-    await Promise.allSettled(syncPromises);
+    console.log(`Starting background sync for ${users.length} users.`);
+    for (const user of users) {
+        // Awaiting each one ensures they run sequentially
+        await updateTipsForUser(user);
+    }
 
-    console.log("Background tip sync complete. Refreshing view.");
+    console.log("Background tip sync complete. Refreshing view with sorted data.");
     sortUsersByCachedTips();
     
-    // Re-apply search filter and re-render the page to reflect updates
+    // Re-apply search filter and re-render the page to reflect final sorted order
     handleSearch();
 }
 
